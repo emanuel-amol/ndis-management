@@ -3,6 +3,16 @@ import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { Save, Plus, Trash2, Heart, Calendar, Target, Users, Monitor, Activity } from 'lucide-react';
 import { DynamicSelect } from "../../components/DynamicSelect";
+import { dynamicDataAPI } from "../../services/api";
+
+type PricingInfo = { rate?: number; unit?: string; label?: string; serviceCode?: string };
+
+const formatPricing = (p?: PricingInfo) => {
+  if (p && typeof p.rate === "number" && p.unit) {
+    return `${Number(p.rate).toFixed(2)}/${p.unit}`;
+  }
+  return "";
+};
 
 type Support = { 
   type: string; 
@@ -109,6 +119,7 @@ export default function CarePlanEditor() {
     communication_preferences: "",
     status: "draft",
   });
+  const [pricingMap, setPricingMap] = useState<Record<string, PricingInfo>>({});
   const [saving, setSaving] = useState(false);
   const [loading, setLoading] = useState(false);
   const [participantName, setParticipantName] = useState("Sample Participant");
@@ -121,6 +132,42 @@ export default function CarePlanEditor() {
     { id: 'monitoring', label: 'Monitoring & Review', icon: Monitor },
     { id: 'additional', label: 'Additional Info', icon: Activity }
   ];
+
+  useEffect(() => {
+    let alive = true;
+
+    (async () => {
+      try {
+        const items = await dynamicDataAPI.getByType("pricing_items");
+        if (!alive) return;
+
+        const map: Record<string, PricingInfo> = {};
+        items.forEach((item: any) => {
+          const meta = item?.meta ?? {};
+          const rawRate = meta.rate ?? meta.price ?? meta.unit_rate ?? meta.unitRate;
+          const parsedRate =
+            typeof rawRate === "number" ? rawRate : rawRate ? parseFloat(rawRate) : undefined;
+          const rate = Number.isFinite(parsedRate) ? parsedRate : undefined;
+          const unit = meta.unit ?? meta.billing_unit ?? meta.unit_of_measure ?? meta.billingUnit;
+
+          map[item.code] = {
+            label: item.label,
+            serviceCode: meta.service_code ?? meta.serviceCode,
+            rate,
+            unit,
+          };
+        });
+
+        setPricingMap(map);
+      } catch (error) {
+        console.error("Failed to load pricing items", error);
+      }
+    })();
+
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   useEffect(() => {
     const fetchParticipantData = async () => {
@@ -164,6 +211,27 @@ export default function CarePlanEditor() {
     fetchParticipantData();
   }, [participantId]);
 
+  useEffect(() => {
+    if (!cp.supports?.length) return;
+    if (!Object.keys(pricingMap).length) return;
+
+    const needsUpdate = cp.supports.some(support => {
+      const formatted = formatPricing(pricingMap[support.type]);
+      return formatted !== (support.cost ?? "");
+    });
+
+    if (!needsUpdate) return;
+
+    setCp(prev => {
+      if (!prev.supports?.length) return prev;
+      const nextSupports = prev.supports.map(support => {
+        const formatted = formatPricing(pricingMap[support.type]);
+        return { ...support, cost: formatted };
+      });
+      return { ...prev, supports: nextSupports };
+    });
+  }, [pricingMap, cp.supports]);
+
   const save = async () => {
     if (!cp.summary) {
       alert("Summary is required");
@@ -172,6 +240,10 @@ export default function CarePlanEditor() {
     setSaving(true);
 
     try {
+      const supportsWithAdminPrice = (cp.supports || []).map(support => {
+        const pricing = support.type ? pricingMap[support.type] : undefined;
+        return { ...support, cost: formatPricing(pricing) };
+      });
       const API_BASE_URL = import.meta.env.VITE_API_URL + '/api/v1' || 'http://localhost:8000/api/v1';
       
       const carePlanData = {
@@ -186,7 +258,7 @@ export default function CarePlanEditor() {
         family_goals: cp.family_goals,
         short_goals: cp.short_goals,
         long_goals: cp.long_goals,
-        supports: cp.supports,
+        supports: supportsWithAdminPrice,
         monitoring: cp.monitoring,
         risk_considerations: cp.risk_considerations,
         emergency_contacts: cp.emergency_contacts,
@@ -220,6 +292,16 @@ export default function CarePlanEditor() {
     const arr = [...(cp[key] as any[])];
     arr[index] = value;
     setCp({ ...cp, [key]: arr });
+  };
+
+  const handlePricingChange = (index: number, code: string) => {
+    const current = cp.supports[index];
+    if (!current) return;
+
+    const pricing = code ? pricingMap[code] : undefined;
+    const cost = formatPricing(pricing);
+
+    updateArray('supports', index, { ...current, type: code, cost });
   };
 
   const addRow = <K extends keyof CarePlan>(key: K) => {
@@ -519,9 +601,9 @@ export default function CarePlanEditor() {
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
                       <div>
                         <label className="block text-sm font-medium text-gray-700 mb-1">Support Type</label>
-                        <DynamicSelect dataType="service_types" value={support.type}
-                          onChange={value => updateArray('supports', i, { ...support, type: value })}
-                          placeholder="Select type" includeOther={true} />
+                        <DynamicSelect dataType="pricing_items" value={support.type}
+                          onChange={code => handlePricingChange(i, code)}
+                          placeholder="Select pricing item" includeOther={false} />
                       </div>
                       <div>
                         <label className="block text-sm font-medium text-gray-700 mb-1">Frequency</label>
@@ -548,6 +630,29 @@ export default function CarePlanEditor() {
                         <DynamicSelect dataType="staff_ratios" value={support.staffRatio ?? ""}
                           onChange={value => updateArray('supports', i, { ...support, staffRatio: value })}
                           placeholder="Select ratio" />
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-1">Price (from Admin)</label>
+                        <input
+                          type="text"
+                          value={formatPricing(pricingMap[support.type])}
+                          readOnly
+                          className="w-full px-3 py-2 border border-gray-300 rounded-lg bg-gray-50 cursor-not-allowed"
+                          placeholder="Auto from pricing_items"
+                        />
+                        {pricingMap[support.type]?.serviceCode && (
+                          <p className="mt-1 text-xs text-gray-500">
+                            {pricingMap[support.type]?.serviceCode} • {formatPricing(pricingMap[support.type])}
+                          </p>
+                        )}
+                      </div>
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-1">Provider</label>
+                        <input type="text" value={support.provider ?? ""}
+                          onChange={e => updateArray('supports', i, { ...support, provider: e.target.value })}
+                          className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500" />
                       </div>
                     </div>
                     <div className="mb-4">

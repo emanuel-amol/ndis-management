@@ -233,7 +233,7 @@ BASE_SEEDS = {
         ("BEHAVIOR_INTERVENTION", "Behavior Intervention"),
         ("THERAPY_TRAINING", "Therapy and Training")
     ],
-    
+
     # Support Types (for dropdown) - Enhanced with capacity building
     "support_types": [
         ("DOMESTIC_ASSISTANCE", "Domestic Assistance"),
@@ -259,7 +259,7 @@ BASE_SEEDS = {
         ("BEHAVIOR_INTERVENTION", "Behavior Intervention"),
         ("THERAPY_TRAINING", "Therapy and Training")
     ],
-    
+
     # Frequencies (for dropdown) - Enhanced
     "frequencies": [
         ("ONE_OFF", "One-off"),
@@ -732,6 +732,21 @@ BASE_SEEDS = {
 }
 
 # ENHANCED PRICING METADATA WITH COMPREHENSIVE CAPACITY BUILDING MAPPINGS
+CODE_CORRECTIONS: Dict[str, Dict[str, Tuple[str, Optional[str]]]] = {
+    "service_types": {
+        "RESIPTE_CARE": ("RESPITE_CARE", "Respite Care"),
+    },
+    "support_types": {
+        "RESIPTE_CARE": ("RESPITE_CARE", "Respite Care"),
+    },
+    "support_service_types": {
+        "RESIPTE_CARE": ("RESPITE_CARE", "Respite Care"),
+    },
+    "pricing_items": {
+        "RESIPTE_CARE": ("RESPITE_CARE", "Respite Care"),
+    },
+}
+
 ENHANCED_PRICING_META = {
     # 🔧 CRITICAL FIX: Enhanced CAPACITY_BUILDING mapping
     "CAPACITY_BUILDING": {
@@ -1387,6 +1402,59 @@ ENHANCED_META = {
     }
 }
 
+def apply_code_corrections(db: Session) -> int:
+    """Fix known typo codes so seeds align with admin data"""
+    corrections = 0
+
+    for dtype, mapping in CODE_CORRECTIONS.items():
+        for bad_code, (correct_code, expected_label) in mapping.items():
+            typo_entries = db.query(DynamicData).filter(
+                and_(
+                    DynamicData.type == dtype,
+                    DynamicData.code == bad_code
+                )
+            ).all()
+
+            for entry in typo_entries:
+                conflict = db.query(DynamicData).filter(
+                    and_(
+                        DynamicData.type == dtype,
+                        DynamicData.code == correct_code
+                    )
+                ).first()
+
+                if conflict:
+                    logger.warning(
+                        "Dynamic data code correction skipped for %s/%s because %s already exists",
+                        dtype,
+                        bad_code,
+                        correct_code
+                    )
+                    # Preserve metadata if the existing correct entry is missing it
+                    if entry.meta and not conflict.meta:
+                        conflict.meta = entry.meta
+                    # Hide the bad entry from selectors to avoid future picks
+                    entry.is_active = False
+                    continue
+
+                logger.info(
+                    "Correcting dynamic data code %s/%s -> %s",
+                    dtype,
+                    bad_code,
+                    correct_code
+                )
+                entry.code = correct_code
+                if expected_label and entry.label != expected_label:
+                    entry.label = expected_label
+                entry.is_active = True
+                corrections += 1
+
+    if corrections:
+        logger.info("Applied %s dynamic data code corrections", corrections)
+
+    return corrections
+
+
 def create_or_update_entry(db: Session, entry_data: dict):
     """Helper to create or update dynamic data entries"""
     existing = db.query(DynamicData).filter(
@@ -1426,7 +1494,11 @@ def run(db: Session) -> None:
     """Run the complete enhanced dynamic data seeding process"""
     logger.info("Starting complete enhanced dynamic data seeding with capacity building support...")
     logger.info("=" * 80)
-    
+
+    corrections = apply_code_corrections(db)
+    if corrections:
+        db.flush()
+
     total_entries = 0
     base_types = 0
     enhanced_types = 0
@@ -1594,9 +1666,13 @@ def run_complete_seeding(db: Session) -> None:
 def run_enhanced(db: Session) -> None:
     """Enhanced seeding with capacity building support"""
     logger.info("Starting enhanced dynamic data seeding with capacity building mappings...")
-    
+
+    corrections = apply_code_corrections(db)
+    if corrections:
+        db.flush()
+
     total_entries = 0
-    
+
     # Seed base data
     for dtype, entries in BASE_SEEDS.items():
         for code, label in entries:
