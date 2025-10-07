@@ -175,7 +175,7 @@ export default function CarePlanEditor() {
       
       try {
         setLoading(true);
-        const API_BASE_URL = import.meta.env.VITE_API_URL + '/api/v1' || 'http://localhost:8000/api/v1';
+        const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api/v1') as string;
         const response = await fetch(`${API_BASE_URL}/participants/${participantId}`);
         
         if (response.ok) {
@@ -244,7 +244,7 @@ export default function CarePlanEditor() {
         const pricing = support.type ? pricingMap[support.type] : undefined;
         return { ...support, cost: formatPricing(pricing) };
       });
-      const API_BASE_URL = import.meta.env.VITE_API_URL + '/api/v1' || 'http://localhost:8000/api/v1';
+      const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api/v1') as string;
       
       const carePlanData = {
         plan_name: cp.plan_name || `Care Plan for ${participantName}`,
